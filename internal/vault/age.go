@@ -31,7 +31,7 @@ var headerAge = []byte{
 const agePQPrefix = "AGE-SECRET-KEY-PQ-1"
 
 // errNoAgeKey means neither $WHIP_KEY nor .whip/secret.sh supplied a key.
-var errNoAgeKey = errors.New("no age key")
+var errNoAgeKey = fmt.Errorf("no age key, set $%s or create %s", ageEnv, ageEnvScript)
 
 // warnNonPQ warns once per process when a non post-quantum key is loaded.
 var warnNonPQ sync.Once
@@ -63,12 +63,11 @@ func parseAgeKey(s string) (*ageKey, error) {
 	return &ageKey{id: id, rcpt: id.Recipient()}, nil
 }
 
-// ageKeyErr reports an age key that is set but cannot be parsed, so callers
+// ageKeyErr reports an age key that is set but cannot be loaded, so callers
 // fail instead of falling back to another vaulter.
 func ageKeyErr() error {
-	_, err := (&ageVault{}).getKey()
-	if err != nil && !errors.Is(err, errNoAgeKey) {
-		return fmt.Errorf("invalid %s: %w", ageEnv, err)
+	if _, err := defaultAge.getKey(); err != nil && !errors.Is(err, errNoAgeKey) {
+		return err
 	}
 	return nil
 }
@@ -136,30 +135,31 @@ func (v *ageVault) getKey() (_ *ageKey, err error) {
 	if v.key != nil {
 		return v.key, nil
 	}
-	keyStr := os.Getenv(ageEnv)
+	keyStr, source := os.Getenv(ageEnv), "$"+ageEnv
 	if keyStr == "" {
-		if sp := fsutil.FindAncestorPath(ageEnvScript); sp != "" {
-			log.Debug("Getting vault key from", sp)
-			keyStr, err = readFromScript(sp)
-			if err != nil {
-				log.Fatal(err)
-			}
+		sp := fsutil.FindAncestorPath(ageEnvScript)
+		if sp == "" {
+			return nil, errNoAgeKey
 		}
+		log.Debug("Getting vault key from", sp)
+		if keyStr, err = readFromScript(sp); err != nil {
+			return nil, fmt.Errorf("cannot get key from %s: %w", ageEnvScript, err)
+		}
+		source = ageEnvScript
 	}
-	if keyStr != "" {
-		v.key, err = parseAgeKey(keyStr)
-		if err != nil {
-			return nil, err
-		}
-		if !v.key.pq {
-			warnNonPQ.Do(func() {
-				log.Warn("age key is X25519, which is not post-quantum. Generate a PQ key with `age-keygen` (age >= 1.4), " +
-					"re-encrypt your files and rotate the secrets in them. See https://age-encryption.org/pq-warning")
-			})
-		}
-		return v.key, nil
+	k, err := parseAgeKey(keyStr)
+	if err != nil {
+		return nil, fmt.Errorf("invalid key in %s: %w", source, err)
 	}
-	return nil, errNoAgeKey
+	if !k.pq {
+		warnNonPQ.Do(func() {
+			fmt.Fprintln(os.Stderr, "warning: age key is X25519, which is not post-quantum. "+
+				"Generate a PQ key with `age-keygen` (age >= 1.4) or `age-keygen -pq` (age 1.3), "+
+				"re-encrypt your files and rotate the secrets in them. See https://age-encryption.org/pq-warning")
+		})
+	}
+	v.key = k
+	return k, nil
 }
 
 func (v *ageVault) Ready() bool {

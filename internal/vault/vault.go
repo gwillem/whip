@@ -18,7 +18,9 @@ type Vaulter interface {
 }
 
 var (
-	allVaulters = []Vaulter{&ageVault{}, &ansibleVault{}}
+	// defaultAge is shared so a key from .whip/secret.sh is read once per run.
+	defaultAge  = &ageVault{}
+	allVaulters = []Vaulter{defaultAge, &ansibleVault{}}
 	magicSize   = findMagicSize()
 	fs          = afero.NewOsFs()
 	afs         = afero.Afero{Fs: fs}
