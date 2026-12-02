@@ -51,10 +51,7 @@ func ReadFile(path string) ([]byte, error) {
 func EncryptStream(in io.Reader, out io.Writer) error {
 	ready := readyVaulters()
 	if len(ready) == 0 {
-		key := (&ageVault{}).genkey()
-		return fmt.Errorf("no valid encryption method found, "+
-			"set WHIP_KEY or ANSIBLE_VAULT_PASSWORD\n"+
-			"for example, export WHIP_KEY=\"%s\"", key)
+		return noVaulterErr()
 	}
 	return ready[0].Encrypt(in, out)
 }
@@ -145,10 +142,7 @@ func findVaulter(buffer []byte) (Vaulter, error) {
 // the first available encryptor.
 func LaunchEditor(path string) error {
 	if len(readyVaulters()) == 0 {
-		key := (&ageVault{}).genkey()
-		return fmt.Errorf("no valid encryption method found, "+
-			"set WHIP_KEY or ANSIBLE_VAULT_PASSWORD\n"+
-			"for example, export WHIP_KEY=\"%s\"", key)
+		return noVaulterErr()
 	}
 
 	// decode orig or start empty

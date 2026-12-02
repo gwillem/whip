@@ -2,11 +2,13 @@ package vault
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 
 	"filippo.io/age"
 	log "github.com/gwillem/go-simplelog"
@@ -28,10 +30,17 @@ var headerAge = []byte{
 // agePQPrefix marks a post-quantum (ML-KEM-768 + X25519 hybrid) secret key.
 const agePQPrefix = "AGE-SECRET-KEY-PQ-1"
 
+// errNoAgeKey means neither $WHIP_KEY nor .whip/secret.sh supplied a key.
+var errNoAgeKey = errors.New("no age key")
+
+// warnNonPQ warns once per process when a non post-quantum key is loaded.
+var warnNonPQ sync.Once
+
 // ageKey is a parsed secret key and the recipient it decrypts for.
 type ageKey struct {
 	id   age.Identity
 	rcpt age.Recipient
+	pq   bool
 }
 
 type ageVault struct {
@@ -40,12 +49,12 @@ type ageVault struct {
 
 // parseAgeKey parses an X25519 or post-quantum hybrid age secret key.
 func parseAgeKey(s string) (*ageKey, error) {
-	if strings.HasPrefix(strings.ToUpper(s), agePQPrefix) {
+	if strings.HasPrefix(s, agePQPrefix) {
 		id, err := age.ParseHybridIdentity(s)
 		if err != nil {
 			return nil, err
 		}
-		return &ageKey{id: id, rcpt: id.Recipient()}, nil
+		return &ageKey{id: id, rcpt: id.Recipient(), pq: true}, nil
 	}
 	id, err := age.ParseX25519Identity(s)
 	if err != nil {
@@ -54,12 +63,21 @@ func parseAgeKey(s string) (*ageKey, error) {
 	return &ageKey{id: id, rcpt: id.Recipient()}, nil
 }
 
-func newAgeKey() string {
-	id, err := age.GenerateHybridIdentity()
-	if err != nil {
-		log.Fatal(err)
+// noVaulterErr explains why no vaulter is ready: an invalid age key, or none
+// at all, in which case it suggests a freshly generated one.
+func noVaulterErr() error {
+	_, err := (&ageVault{}).getKey()
+	if err != nil && !errors.Is(err, errNoAgeKey) {
+		return fmt.Errorf("invalid %s: %w", ageEnv, err)
 	}
-	return id.String()
+	key, err := (&ageVault{}).genkey()
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("no valid encryption method found, "+
+		"set %s or ANSIBLE_VAULT_PASSWORD\n"+
+		"for example, export %s=\"%s\"\n"+
+		"(or create %s to generate it dynamically)", ageEnv, ageEnv, key, ageEnvScript)
 }
 
 func (v *ageVault) Encrypt(in io.Reader, out io.Writer) error {
@@ -124,10 +142,15 @@ func (v *ageVault) getKey() (_ *ageKey, err error) {
 		if err != nil {
 			return nil, err
 		}
+		if !v.key.pq {
+			warnNonPQ.Do(func() {
+				log.Warn("age key is X25519, which is not post-quantum. Generate a PQ key with `age-keygen` (age >= 1.4), " +
+					"re-encrypt your files and rotate the secrets in them. See https://age-encryption.org/pq-warning")
+			})
+		}
 		return v.key, nil
 	}
-
-	return nil, fmt.Errorf("no $%s set, here's a new one: %s\n(or create .whip/secret.sh to generate it dynamically)", ageEnv, newAgeKey())
+	return nil, errNoAgeKey
 }
 
 func (v *ageVault) Ready() bool {
@@ -135,8 +158,12 @@ func (v *ageVault) Ready() bool {
 	return err == nil
 }
 
-func (v *ageVault) genkey() string {
-	return newAgeKey()
+func (v *ageVault) genkey() (string, error) {
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		return "", err
+	}
+	return id.String(), nil
 }
 
 func readFromScript(path string) (string, error) {

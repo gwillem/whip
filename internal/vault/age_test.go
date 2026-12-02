@@ -92,7 +92,8 @@ func Test_readFromScript_nonZeroExit(t *testing.T) {
 }
 
 func TestAgeRoundTripKeyTypes(t *testing.T) {
-	pq := (&ageVault{}).genkey()
+	pq, err := (&ageVault{}).genkey()
+	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(pq, "AGE-SECRET-KEY-PQ-1"), "new keys must be post-quantum: %s", pq)
 
 	for name, key := range map[string]string{"x25519": ageTestKey, "pq": pq} {
@@ -113,4 +114,26 @@ func TestAgeRoundTripKeyTypes(t *testing.T) {
 func TestAgeLoadKeyInvalid(t *testing.T) {
 	require.Error(t, (&ageVault{}).loadKey("AGE-SECRET-KEY-PQ-1BOGUS"))
 	require.Error(t, (&ageVault{}).loadKey("garbage"))
+}
+
+func TestAgeKeyPQFlag(t *testing.T) {
+	k, err := parseAgeKey(ageTestKey)
+	require.NoError(t, err)
+	require.False(t, k.pq)
+	pq, err := (&ageVault{}).genkey()
+	require.NoError(t, err)
+	k, err = parseAgeKey(pq)
+	require.NoError(t, err)
+	require.True(t, k.pq)
+}
+
+func TestNoVaulterErr(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("WHIP_KEY", "")
+	require.ErrorContains(t, noVaulterErr(), "AGE-SECRET-KEY-PQ-1")
+
+	t.Setenv("WHIP_KEY", ageTestKey+"X")
+	err := noVaulterErr()
+	require.ErrorContains(t, err, "invalid WHIP_KEY")
+	require.NotContains(t, err.Error(), "AGE-SECRET-KEY-PQ-1")
 }
