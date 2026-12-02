@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 
 	"filippo.io/age"
 	log "github.com/gwillem/go-simplelog"
@@ -24,17 +25,49 @@ var headerAge = []byte{
 	0x72, 0x67, 0x2f, 0x76, 0x31,
 }
 
+// agePQPrefix marks a post-quantum (ML-KEM-768 + X25519 hybrid) secret key.
+const agePQPrefix = "AGE-SECRET-KEY-PQ-1"
+
+// ageKey is a parsed secret key and the recipient it decrypts for.
+type ageKey struct {
+	id   age.Identity
+	rcpt age.Recipient
+}
+
 type ageVault struct {
-	id *age.X25519Identity
+	key *ageKey
+}
+
+// parseAgeKey parses an X25519 or post-quantum hybrid age secret key.
+func parseAgeKey(s string) (*ageKey, error) {
+	if strings.HasPrefix(strings.ToUpper(s), agePQPrefix) {
+		id, err := age.ParseHybridIdentity(s)
+		if err != nil {
+			return nil, err
+		}
+		return &ageKey{id: id, rcpt: id.Recipient()}, nil
+	}
+	id, err := age.ParseX25519Identity(s)
+	if err != nil {
+		return nil, err
+	}
+	return &ageKey{id: id, rcpt: id.Recipient()}, nil
+}
+
+func newAgeKey() string {
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		log.Fatal(err)
+	}
+	return id.String()
 }
 
 func (v *ageVault) Encrypt(in io.Reader, out io.Writer) error {
-	id, err := v.getID()
+	key, err := v.getKey()
 	if err != nil {
 		return err
 	}
-	rcpt := id.Recipient()
-	encryptor, err := age.Encrypt(out, rcpt)
+	encryptor, err := age.Encrypt(out, key.rcpt)
 	if err != nil {
 		return fmt.Errorf("encryptor err %w", err)
 	}
@@ -52,11 +85,11 @@ func (v *ageVault) Encrypt(in io.Reader, out io.Writer) error {
 }
 
 func (v *ageVault) Decrypt(in io.Reader) (io.Reader, error) {
-	id, err := v.getID()
+	key, err := v.getKey()
 	if err != nil {
 		return nil, err
 	}
-	return age.Decrypt(in, id)
+	return age.Decrypt(in, key.id)
 }
 
 func (v *ageVault) Magic() []byte {
@@ -64,17 +97,17 @@ func (v *ageVault) Magic() []byte {
 }
 
 func (v *ageVault) loadKey(key string) error {
-	id, err := age.ParseX25519Identity(key)
+	k, err := parseAgeKey(key)
 	if err != nil {
 		return err
 	}
-	v.id = id
+	v.key = k
 	return nil
 }
 
-func (v *ageVault) getID() (id *age.X25519Identity, err error) {
-	if v.id != nil {
-		return v.id, nil
+func (v *ageVault) getKey() (_ *ageKey, err error) {
+	if v.key != nil {
+		return v.key, nil
 	}
 	keyStr := os.Getenv(ageEnv)
 	if keyStr == "" {
@@ -87,25 +120,23 @@ func (v *ageVault) getID() (id *age.X25519Identity, err error) {
 		}
 	}
 	if keyStr != "" {
-		v.id, err = age.ParseX25519Identity(keyStr)
+		v.key, err = parseAgeKey(keyStr)
 		if err != nil {
 			return nil, err
 		}
-		return v.id, nil
+		return v.key, nil
 	}
 
-	id, _ = age.GenerateX25519Identity()
-	return nil, fmt.Errorf("no $%s set, here's a new one: %s\n(or create .whip/secret.sh to generate it dynamically)", ageEnv, id)
+	return nil, fmt.Errorf("no $%s set, here's a new one: %s\n(or create .whip/secret.sh to generate it dynamically)", ageEnv, newAgeKey())
 }
 
 func (v *ageVault) Ready() bool {
-	_, err := v.getID()
+	_, err := v.getKey()
 	return err == nil
 }
 
 func (v *ageVault) genkey() string {
-	id, _ := age.GenerateX25519Identity()
-	return id.String()
+	return newAgeKey()
 }
 
 func readFromScript(path string) (string, error) {

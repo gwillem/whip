@@ -1,8 +1,10 @@
 package vault
 
 import (
+	"bytes"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -87,4 +89,28 @@ func Test_readFromScript_nonZeroExit(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "exit status 1")
 	require.Contains(t, err.Error(), "custom error message")
+}
+
+func TestAgeRoundTripKeyTypes(t *testing.T) {
+	pq := (&ageVault{}).genkey()
+	require.True(t, strings.HasPrefix(pq, "AGE-SECRET-KEY-PQ-1"), "new keys must be post-quantum: %s", pq)
+
+	for name, key := range map[string]string{"x25519": ageTestKey, "pq": pq} {
+		t.Run(name, func(t *testing.T) {
+			v := &ageVault{}
+			require.NoError(t, v.loadKey(key))
+			var ct bytes.Buffer
+			require.NoError(t, v.Encrypt(strings.NewReader("secret"), &ct))
+			r, err := v.Decrypt(&ct)
+			require.NoError(t, err)
+			pt, err := io.ReadAll(r)
+			require.NoError(t, err)
+			require.Equal(t, "secret", string(pt))
+		})
+	}
+}
+
+func TestAgeLoadKeyInvalid(t *testing.T) {
+	require.Error(t, (&ageVault{}).loadKey("AGE-SECRET-KEY-PQ-1BOGUS"))
+	require.Error(t, (&ageVault{}).loadKey("garbage"))
 }
