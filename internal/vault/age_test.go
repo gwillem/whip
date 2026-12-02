@@ -137,3 +137,13 @@ func TestNoVaulterErr(t *testing.T) {
 	require.ErrorContains(t, err, "invalid WHIP_KEY")
 	require.NotContains(t, err.Error(), "AGE-SECRET-KEY-PQ-1")
 }
+
+func TestInvalidAgeKeyNoAnsibleFallback(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("WHIP_KEY", ageTestKey+"X")
+	t.Setenv("ANSIBLE_VAULT_PASSWORD", "secret")
+	var out bytes.Buffer
+	require.ErrorContains(t, EncryptStream(strings.NewReader("x"), &out), "invalid WHIP_KEY")
+	require.Zero(t, out.Len())
+	require.ErrorContains(t, LaunchEditor(t.TempDir()+"/f"), "invalid WHIP_KEY")
+}

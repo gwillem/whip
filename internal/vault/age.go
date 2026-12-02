@@ -63,12 +63,21 @@ func parseAgeKey(s string) (*ageKey, error) {
 	return &ageKey{id: id, rcpt: id.Recipient()}, nil
 }
 
-// noVaulterErr explains why no vaulter is ready: an invalid age key, or none
-// at all, in which case it suggests a freshly generated one.
-func noVaulterErr() error {
+// ageKeyErr reports an age key that is set but cannot be parsed, so callers
+// fail instead of falling back to another vaulter.
+func ageKeyErr() error {
 	_, err := (&ageVault{}).getKey()
 	if err != nil && !errors.Is(err, errNoAgeKey) {
 		return fmt.Errorf("invalid %s: %w", ageEnv, err)
+	}
+	return nil
+}
+
+// noVaulterErr explains why no vaulter is ready: an invalid age key, or none
+// at all, in which case it suggests a freshly generated one.
+func noVaulterErr() error {
+	if err := ageKeyErr(); err != nil {
+		return err
 	}
 	key, err := (&ageVault{}).genkey()
 	if err != nil {

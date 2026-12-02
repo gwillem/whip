@@ -49,6 +49,9 @@ func ReadFile(path string) ([]byte, error) {
 }
 
 func EncryptStream(in io.Reader, out io.Writer) error {
+	if err := ageKeyErr(); err != nil {
+		return err
+	}
 	ready := readyVaulters()
 	if len(ready) == 0 {
 		return noVaulterErr()
@@ -141,6 +144,9 @@ func findVaulter(buffer []byte) (Vaulter, error) {
 // temporarily decrypts. After the $EDITOR terminates, it encrypts the file with
 // the first available encryptor.
 func LaunchEditor(path string) error {
+	if err := ageKeyErr(); err != nil {
+		return err
+	}
 	if len(readyVaulters()) == 0 {
 		return noVaulterErr()
 	}
