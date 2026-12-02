@@ -247,6 +247,23 @@ export WHIP_KEY='AGE-SECRET-KEY-...'
 whip edit files/app.env
 ```
 
+`WHIP_KEY` accepts post-quantum keys (`AGE-SECRET-KEY-PQ-1...`) and classic X25519 keys (`AGE-SECRET-KEY-1...`). New keys suggested by whip are post-quantum. Older whip releases cannot read PQ keys or files encrypted with them, so upgrade whip everywhere (CI included) before switching. An X25519 key still works but prints a warning.
+
+To migrate, generate a PQ key with `age-keygen` (age >= 1.4) or `age-keygen -pq` (age 1.3), then re-encrypt every file at once, since whip holds one key at a time. Run this with the old key in `WHIP_KEY`:
+
+```sh
+NEW_KEY='AGE-SECRET-KEY-PQ-1...'
+find .whip/files -type f | while IFS= read -r f; do
+  [ "$(head -c 21 "$f")" = age-encryption.org/v1 ] || continue
+  whip decrypt < "$f" > "$f.plain" &&
+    WHIP_KEY="$NEW_KEY" whip encrypt < "$f.plain" > "$f.new" &&
+    mv "$f.new" "$f" || { echo "failed: $f" >&2; rm -f "$f.new"; }
+  rm -f "$f.plain"
+done
+```
+
+Old X25519 ciphertext stays in git history, so rotate secrets that must stay confidential.
+
 Alternatively create executable `.whip/secret.sh` that prints the Age identity:
 
 ```sh

@@ -18,7 +18,9 @@ type Vaulter interface {
 }
 
 var (
-	allVaulters = []Vaulter{&ageVault{}, &ansibleVault{}}
+	// defaultAge is shared so a key from .whip/secret.sh is read once per run.
+	defaultAge  = &ageVault{}
+	allVaulters = []Vaulter{defaultAge, &ansibleVault{}}
 	magicSize   = findMagicSize()
 	fs          = afero.NewOsFs()
 	afs         = afero.Afero{Fs: fs}
@@ -49,12 +51,12 @@ func ReadFile(path string) ([]byte, error) {
 }
 
 func EncryptStream(in io.Reader, out io.Writer) error {
+	if err := ageKeyErr(); err != nil {
+		return err
+	}
 	ready := readyVaulters()
 	if len(ready) == 0 {
-		key := (&ageVault{}).genkey()
-		return fmt.Errorf("no valid encryption method found, "+
-			"set WHIP_KEY or ANSIBLE_VAULT_PASSWORD\n"+
-			"for example, export WHIP_KEY=\"%s\"", key)
+		return noVaulterErr()
 	}
 	return ready[0].Encrypt(in, out)
 }
@@ -144,11 +146,11 @@ func findVaulter(buffer []byte) (Vaulter, error) {
 // temporarily decrypts. After the $EDITOR terminates, it encrypts the file with
 // the first available encryptor.
 func LaunchEditor(path string) error {
+	if err := ageKeyErr(); err != nil {
+		return err
+	}
 	if len(readyVaulters()) == 0 {
-		key := (&ageVault{}).genkey()
-		return fmt.Errorf("no valid encryption method found, "+
-			"set WHIP_KEY or ANSIBLE_VAULT_PASSWORD\n"+
-			"for example, export WHIP_KEY=\"%s\"", key)
+		return noVaulterErr()
 	}
 
 	// decode orig or start empty

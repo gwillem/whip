@@ -12,12 +12,11 @@ import (
 func ConvertAnsibleToWhip(root string) error {
 	// ensure that both ansible and whip are ready
 	var ansible Vaulter = &ansibleVault{}
-	var age Vaulter = &ageVault{}
 	if !ansible.Ready() {
 		return fmt.Errorf("err, Ansible Vault is not ready, set $ANSIBLE_VAULT_PASSWORD")
 	}
-	if !age.Ready() {
-		return fmt.Errorf("err, Whip Vault is not ready, set $WHIP_KEY")
+	if _, err := defaultAge.getKey(); err != nil {
+		return err
 	}
 
 	counter := 0
@@ -45,7 +44,7 @@ func ConvertAnsibleToWhip(root string) error {
 			return err
 		}
 		defer w.Close() //nolint:errcheck
-		if err := age.Encrypt(bytes.NewReader(source), w); err != nil {
+		if err := defaultAge.Encrypt(bytes.NewReader(source), w); err != nil {
 			return err
 		}
 		return nil

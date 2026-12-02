@@ -61,7 +61,7 @@ Default playbook path: `.whip/playbook.yml` (searched in current and parent dire
 
 ## Vault/Secrets
 
-- `WHIP_KEY` env var for Age encryption (preferred)
+- `WHIP_KEY` env var for Age encryption (preferred). Accepts X25519 (`AGE-SECRET-KEY-1`) or PQ hybrid (`AGE-SECRET-KEY-PQ-1`) keys; new keys are PQ. Migration loop: doc/usage.md. `defaultAge` caches the key so `.whip/secret.sh` runs once; use it, not `&ageVault{}`. BSD grep misses the age header in binary ciphertext; match `head -c 21`.
 - `ANSIBLE_VAULT_PASSWORD` for legacy Ansible vault support
 - `whip edit [file]` to edit encrypted files; without a file it edits the only encrypted file under `.whip/files` (errors and lists them when there are several)
 - `whip encrypt` / `whip decrypt` stream stdin to stdout

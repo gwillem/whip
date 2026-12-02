@@ -1,8 +1,10 @@
 package vault
 
 import (
+	"bytes"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -87,4 +89,109 @@ func Test_readFromScript_nonZeroExit(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "exit status 1")
 	require.Contains(t, err.Error(), "custom error message")
+}
+
+func TestAgeRoundTripKeyTypes(t *testing.T) {
+	pq, err := (&ageVault{}).genkey()
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(pq, "AGE-SECRET-KEY-PQ-1"), "new keys must be post-quantum: %s", pq)
+
+	for name, key := range map[string]string{"x25519": ageTestKey, "pq": pq} {
+		t.Run(name, func(t *testing.T) {
+			v := &ageVault{}
+			require.NoError(t, v.loadKey(key))
+			var ct bytes.Buffer
+			require.NoError(t, v.Encrypt(strings.NewReader("secret"), &ct))
+			r, err := v.Decrypt(&ct)
+			require.NoError(t, err)
+			pt, err := io.ReadAll(r)
+			require.NoError(t, err)
+			require.Equal(t, "secret", string(pt))
+		})
+	}
+}
+
+func TestAgeLoadKeyInvalid(t *testing.T) {
+	require.Error(t, (&ageVault{}).loadKey("AGE-SECRET-KEY-PQ-1BOGUS"))
+	require.Error(t, (&ageVault{}).loadKey("garbage"))
+}
+
+func TestAgeKeyPQFlag(t *testing.T) {
+	k, err := parseAgeKey(ageTestKey)
+	require.NoError(t, err)
+	require.False(t, k.pq)
+	pq, err := (&ageVault{}).genkey()
+	require.NoError(t, err)
+	k, err = parseAgeKey(pq)
+	require.NoError(t, err)
+	require.True(t, k.pq)
+}
+
+func TestNoVaulterErr(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("WHIP_KEY", "")
+	require.ErrorContains(t, noVaulterErr(), "AGE-SECRET-KEY-PQ-1")
+
+	t.Setenv("WHIP_KEY", ageTestKey+"X")
+	err := noVaulterErr()
+	require.ErrorContains(t, err, "invalid key in $WHIP_KEY")
+	require.NotContains(t, err.Error(), "AGE-SECRET-KEY-PQ-1")
+}
+
+func TestInvalidAgeKeyNoAnsibleFallback(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("WHIP_KEY", ageTestKey+"X")
+	t.Setenv("ANSIBLE_VAULT_PASSWORD", "secret")
+	var out bytes.Buffer
+	require.ErrorContains(t, EncryptStream(strings.NewReader("x"), &out), "invalid key in $WHIP_KEY")
+	require.Zero(t, out.Len())
+	require.ErrorContains(t, LaunchEditor(t.TempDir()+"/f"), "invalid key in $WHIP_KEY")
+}
+
+// withSecretScript chdirs to a temp dir holding an executable .whip/secret.sh
+// with the given body, unsets WHIP_KEY and clears the shared vault's cached key.
+func withSecretScript(t *testing.T, body string) string {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("WHIP_KEY", "")
+	require.NoError(t, os.MkdirAll(dir+"/.whip", 0o755))
+	require.NoError(t, os.WriteFile(dir+"/"+ageEnvScript, []byte("#!/bin/sh\n"+body), 0o755))
+	defaultAge.key = nil
+	t.Cleanup(func() { defaultAge.key = nil })
+	return dir
+}
+
+func TestSecretScriptRunsOnce(t *testing.T) {
+	dir := withSecretScript(t, "echo x >> calls\necho "+ageTestKey+"\n")
+	var out bytes.Buffer
+	require.NoError(t, EncryptStream(strings.NewReader("x"), &out))
+	calls, err := os.ReadFile(dir + "/calls")
+	require.NoError(t, err)
+	require.Equal(t, "x\n", string(calls))
+}
+
+func TestSecretScriptErrors(t *testing.T) {
+	withSecretScript(t, "exit 3\n")
+	require.ErrorContains(t, ageKeyErr(), ageEnvScript)
+
+	withSecretScript(t, "echo bogus\n")
+	err := ageKeyErr()
+	require.ErrorContains(t, err, ageEnvScript)
+	require.NotContains(t, err.Error(), "$WHIP_KEY")
+}
+
+func TestConvertInvalidKey(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("WHIP_KEY", ageTestKey+"X")
+	t.Setenv("ANSIBLE_VAULT_PASSWORD", "secret")
+	require.ErrorContains(t, ConvertAnsibleToWhip("."), "invalid key in $WHIP_KEY")
+}
+
+func TestDecryptNoKeyNamesSources(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("WHIP_KEY", "")
+	defaultAge.key = nil
+	_, err := (&ageVault{}).Decrypt(strings.NewReader("x"))
+	require.ErrorContains(t, err, "WHIP_KEY")
+	require.ErrorContains(t, err, ageEnvScript)
 }
